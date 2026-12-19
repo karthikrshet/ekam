@@ -76,13 +76,21 @@ Deriving identity from declared fields rather than from the model's output is th
 
 Cost: one fsync per state transition, two per successful call. On NVMe that is well under a millisecond, which is noise next to an LLM round trip.
 
-The file journal assumes a single writer. Fleets of workers need a shared journal with conditional writes (Postgres `INSERT ... ON CONFLICT`, Redis `SET NX` with a lease). The engine only depends on the `Journal` interface, so this is additive.
+The file journal assumes a single writer. For workers that share one journal, `SqliteJournal` (section 6a) adds an atomic `claim`. The engine depends only on the `Journal` interface, so Postgres (`INSERT ... ON CONFLICT` with a lease column) or Redis (`SET NX PX`) is additive.
 
 ## 6. Concurrency
 
 Within a process, `inflight: Map<key, Promise<Outcome>>` gives single-flight: the first caller executes, others await the same promise. Duplicates are counted as replays.
 
 After a timeout the original request may still complete. Ekam keeps a `straggler` promise per key. A later attempt for that key first waits up to `graceMs` for the straggler. If it lands, the intent is committed (`late-commit`) and the retry is answered with a replay. This closes the most common real-world duplicate: the retry that races its own original.
+
+### 6a. Across processes
+
+`SqliteJournal` runs SQLite in WAL mode with `synchronous = FULL`. Its `claim(record)` runs in a `BEGIN IMMEDIATE` transaction: it reads the key, and if another owner holds a `pending` record whose lease has not expired, it returns that holder; otherwise it writes the new `pending` record. Writers are serialised, so exactly one worker wins.
+
+The engine treats a lost claim like a local in-flight duplicate. It polls the journal, bounded by the holder's lease, until the record leaves `pending`, then runs the decision again: replay if committed, reconcile or block if unknown, execute if failed. Each engine has its own owner id (`host:pid:random`), so two workers in one process are still two owners.
+
+A lease is `timeoutMs + graceMs`. A `pending` record past its lease is read as `unknown`, because its owner may have sent the effect before dying. Expiry never makes an intent free to run again, so a stalled worker can cause an escalation but never a duplicate.
 
 ## 7. Reconciliation
 
@@ -134,3 +142,5 @@ It names the state, says what not to do, says what to do instead, and gives a hu
 | fsync per transition | Batch writes; in-memory only | Crash safety is the point; cost is negligible next to model latency |
 | Zero runtime dependencies | MCP SDK | Smaller trust surface for a component in the money path; protocol surface needed is tiny |
 | Block by default | Retry by default | An unnecessary escalation is cheap; a duplicate refund is not |
+| Leases expire to `unknown` | Expire to free | A dead worker may have sent the effect; freeing the intent would duplicate it |
+| SQLite from `node:sqlite` for fleets | A Redis or Postgres dependency | Zero dependencies and one file covers every worker on a host; networked journals plug into the same interface |
