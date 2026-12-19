@@ -1,10 +1,14 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Ekam } from "./engine.js";
-import { FileJournal } from "./journal.js";
+import { auditTools, formatReport } from "./audit.js";
+import { Ekam, type EkamEvent } from "./engine.js";
+import { FileJournal, type Journal } from "./journal.js";
+import { StdioClient } from "./mcp/client.js";
 import { runProxy } from "./mcp/proxy.js";
 import type { ToolPolicy } from "./policy.js";
+import { isSqlitePath, SqliteJournal } from "./sqlite-journal.js";
+import type { IntentRecord } from "./types.js";
 
 interface Config {
   journal?: string;
@@ -15,12 +19,19 @@ interface Config {
 const HELP = `ekam - exactly-once side effects for AI agents
 
 Usage
-  ekam proxy [--config ekam.config.json] [--journal path] -- <mcp server command...>
-  ekam ledger [--journal path] [--state pending|committed|failed|unknown]
+  ekam proxy  [--config file] [--journal path] [--log file] -- <mcp server command...>
+  ekam audit  [--config file] [--json] -- <mcp server command...>
+  ekam ledger [--journal path] [--state pending|committed|failed|unknown] [--json]
+  ekam stats  [--journal path] [--json]
   ekam resolve <intent-prefix> --committed|--failed [--journal path]
 
+Journals
+  A path ending in .db, .sqlite or .sqlite3 is a SQLite journal that many
+  workers can share (Node 22.5+). Any other path is a single-writer file log.
+
 Examples
-  ekam proxy -- npx -y @modelcontextprotocol/server-github
+  ekam audit -- npx -y @modelcontextprotocol/server-github
+  ekam proxy --journal .ekam/ekam.db -- node ./payments-server.js
   ekam ledger --state unknown
   ekam resolve 3f9a1c0e2b7d --committed
 `;
@@ -36,8 +47,43 @@ function loadConfig(argv: string[]): Config {
   return JSON.parse(readFileSync(resolve(path), "utf8")) as Config;
 }
 
-function journalPath(argv: string[], cfg: Config): string {
-  return resolve(flag(argv, "--journal") ?? process.env.EKAM_JOURNAL ?? cfg.journal ?? ".ekam/journal.jsonl");
+function openJournal(argv: string[], cfg: Config, recoverPending = true): Journal {
+  const path = resolve(flag(argv, "--journal") ?? process.env.EKAM_JOURNAL ?? cfg.journal ?? ".ekam/journal.jsonl");
+  if (isSqlitePath(path)) {
+    process.removeAllListeners("warning"); // node:sqlite prints an experimental notice on stderr
+    return new SqliteJournal(path);
+  }
+  return new FileJournal(path, { recoverPending });
+}
+
+function eventLogger(argv: string[]): ((e: EkamEvent) => void) | undefined {
+  const path = flag(argv, "--log") ?? process.env.EKAM_LOG;
+  if (!path) return undefined;
+  const file = resolve(path);
+  return (e) => appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
+}
+
+function upstream(argv: string[]): [string, string[]] {
+  const sep = argv.indexOf("--");
+  if (sep < 0 || sep === argv.length - 1) throw new Error("needs an MCP server command after --");
+  const [command, ...rest] = argv.slice(sep + 1);
+  return [command, rest];
+}
+
+function stats(rows: IntentRecord[]) {
+  const by = (f: (r: IntentRecord) => string | undefined) =>
+    rows.reduce<Record<string, number>>((m, r) => {
+      const k = f(r) ?? "-";
+      m[k] = (m[k] ?? 0) + 1;
+      return m;
+    }, {});
+  return {
+    intents: rows.length,
+    byState: by((r) => r.state),
+    byResolution: by((r) => r.resolvedBy),
+    retried: rows.filter((r) => r.attempts > 1).length,
+    byTool: by((r) => r.tool),
+  };
 }
 
 async function main() {
@@ -52,32 +98,55 @@ async function main() {
   const sep = argv.indexOf("--");
   const own = sep >= 0 ? argv.slice(0, sep) : argv;
   const cfg = loadConfig(own);
-  const path = journalPath(own, cfg);
 
   if (cmd === "proxy") {
-    if (sep < 0 || sep === argv.length - 1) throw new Error("proxy needs an upstream command after --");
-    const journal = new FileJournal(path);
-    for (const r of journal.recovered) {
-      process.stderr.write(`[ekam] recovered in-flight intent ${r.key.slice(0, 12)} (${r.tool}) as unknown\n`);
+    const [command, rest] = upstream(argv);
+    const journal = openJournal(own, cfg);
+    if (journal instanceof FileJournal) {
+      for (const r of journal.recovered) {
+        process.stderr.write(`[ekam] recovered in-flight intent ${r.key.slice(0, 12)} (${r.tool}) as unknown\n`);
+      }
     }
-    const engine = new Ekam({ journal, policies: cfg.policies, defaultEffect: cfg.defaultEffect });
-    const [command, ...rest] = argv.slice(sep + 1);
+    const engine = new Ekam({ journal, policies: cfg.policies, defaultEffect: cfg.defaultEffect, onEvent: eventLogger(own) });
     const code = await runProxy(engine, command, rest);
     journal.close();
     process.exit(code);
   }
 
-  if (cmd === "ledger") {
-    const journal = new FileJournal(path, { recoverPending: false });
+  if (cmd === "audit") {
+    const [command, rest] = upstream(argv);
+    const client = new StdioClient(command, rest);
+    try {
+      await client.initialize();
+      const tools = await client.listTools();
+      const report = auditTools([command, ...rest].join(" "), tools, cfg.policies ?? []);
+      process.stdout.write(own.includes("--json") ? JSON.stringify(report, null, 2) + "\n" : formatReport(report));
+      process.exitCode = report.atRisk > 0 ? 2 : 0;
+    } finally {
+      await client.close();
+    }
+    return;
+  }
+
+  if (cmd === "ledger" || cmd === "stats") {
+    const journal = openJournal(own, cfg, false);
     const state = flag(own, "--state");
-    const rows = journal.all().filter((r) => !state || r.state === state);
-    if (rows.length === 0) {
-      process.stdout.write("no intents\n");
+    const rows = journal.all().filter((r) => !state || r.state === state).sort((a, b) => b.updatedAt - a.updatedAt);
+    journal.close();
+    if (cmd === "stats") {
+      const s = stats(rows);
+      if (own.includes("--json")) return void process.stdout.write(JSON.stringify(s, null, 2) + "\n");
+      const kv = (m: Record<string, number>) => Object.entries(m).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
+      process.stdout.write(
+        `intents      ${s.intents}\nstates       ${kv(s.byState)}\nresolved by  ${kv(s.byResolution)}\nretried      ${s.retried}\ntools        ${kv(s.byTool)}\n`
+      );
       return;
     }
+    if (own.includes("--json")) return void process.stdout.write(rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
+    if (rows.length === 0) return void process.stdout.write("no intents\n");
     const pad = (s: string, n: number) => s.padEnd(n).slice(0, n);
     process.stdout.write(`${pad("INTENT", 14)}${pad("TOOL", 22)}${pad("STATE", 11)}${pad("TRIES", 7)}${pad("RESOLVED", 13)}IDENTITY\n`);
-    for (const r of rows.sort((a, b) => b.updatedAt - a.updatedAt)) {
+    for (const r of rows) {
       process.stdout.write(
         `${pad(r.key.slice(0, 12), 14)}${pad(r.tool, 22)}${pad(r.state, 11)}${pad(String(r.attempts), 7)}${pad(
           r.resolvedBy ?? "-",
@@ -85,7 +154,6 @@ async function main() {
         )}${JSON.stringify(r.identity).slice(0, 60)}\n`
       );
     }
-    journal.close();
     return;
   }
 
@@ -93,7 +161,7 @@ async function main() {
     const prefix = argv[1];
     const as = own.includes("--committed") ? "committed" : own.includes("--failed") || own.includes("--retry") ? "failed" : undefined;
     if (!prefix || !as) throw new Error("usage: ekam resolve <intent-prefix> --committed|--failed");
-    const journal = new FileJournal(path, { recoverPending: false });
+    const journal = openJournal(own, cfg, false);
     const engine = new Ekam({ journal });
     const rec = engine.resolve(prefix, as);
     process.stdout.write(`intent ${rec.key.slice(0, 12)} (${rec.tool}) marked ${rec.state}\n`);
