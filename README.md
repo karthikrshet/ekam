@@ -8,9 +8,9 @@ Your agent charged a customer twice. The model did nothing wrong.<br/>
 The tool call timed out, the agent retried, and both requests landed.<br/>
 Ekam makes that impossible, with one line in your MCP config.
 
-[Quickstart](#quickstart) · [Benchmark](#the-benchmark) · [How it works](#how-it-works) · [Guarantees](#what-ekam-guarantees-and-what-it-does-not) · [Architecture](docs/ARCHITECTURE.md)
+[Quickstart](#quickstart) · [Audit](#is-your-mcp-server-retry-safe) · [Benchmark](#the-benchmark) · [How it works](#how-it-works) · [Fleets](#many-workers-one-journal) · [Guarantees](#what-ekam-guarantees-and-what-it-does-not) · [Architecture](docs/ARCHITECTURE.md)
 
-![license](https://img.shields.io/badge/license-MIT-black) ![node](https://img.shields.io/badge/node-%3E%3D20-black) ![deps](https://img.shields.io/badge/runtime%20deps-0-black) ![tests](https://img.shields.io/badge/tests-22%20passing-black)
+![license](https://img.shields.io/badge/license-MIT-black) ![node](https://img.shields.io/badge/node-%3E%3D20-black) ![deps](https://img.shields.io/badge/runtime%20deps-0-black) ![tests](https://img.shields.io/badge/tests-29%20passing-black)
 
 </div>
 
@@ -54,6 +54,27 @@ With Ekam     (agent -> ekam proxy -> MCP server)
 
 Result: 2 charges without Ekam, 1 with Ekam. Same agent, same server, zero code changes.
 ```
+
+## Is your MCP server retry-safe?
+
+Find out in one command, before your agent finds out in production:
+
+```
+$ npx ekam audit -- node examples/payments-server.js
+
+  AT RISK    charge_card    no Ekam policy: a timed-out call that the agent retries can take effect twice
+  read-only  find_charge    declares readOnlyHint
+  read-only  count_charges  declares readOnlyHint
+
+1 of 1 write tool can take effect twice when an agent retries.
+
+Starter policies (review the key fields, then add a reconcile lookup where the server has one):
+{ "policies": [ { "match": "charge_card", "key": ["order_id", "amount"] } ] }
+```
+
+Point it at any server: `npx ekam audit -- npx -y @modelcontextprotocol/server-github`.
+
+`ekam audit` lists every tool on the server, classifies each write as **AT RISK**, **WEAK** (keyed on all arguments, so a reworded retry slips through), **GUARDED** (blocked when unknown) or **VERIFIED** (checked against the world before any retry), and writes the starter config for you. It leaves free text such as `body` and `note` out of the key fields, because the model rewrites those on every retry. It exits with code 2 while anything is at risk, so you can run it in CI.
 
 ## The benchmark
 
@@ -167,6 +188,23 @@ The agent-facing message is part of the design. Models follow tool results. `OUT
 
 Ekam also rewrites `tools/list` so protected tools carry `idempotentHint: true`, telling MCP clients that retries through this proxy are now safe.
 
+## Many workers, one journal
+
+Run ten agent workers off one queue and the same intent can arrive at two of them at once. Point them all at one SQLite journal (Node 22.5+, built in, still zero dependencies):
+
+```bash
+ekam proxy --journal /var/lib/ekam/ekam.db -- node ./payments-server.js
+```
+
+```ts
+import { Ekam, SqliteJournal } from "ekam";
+const ekam = new Ekam({ journal: new SqliteJournal("/var/lib/ekam/ekam.db"), policies });
+```
+
+- **Atomic claims.** Each attempt takes an `IMMEDIATE` transaction to claim its intent. Two workers racing on one intent cannot both win: the loser waits for the winner's outcome and replays it.
+- **Leases, not locks.** A claim expires after `timeoutMs + graceMs`. If its worker dies mid-call, the intent reads as `unknown` and goes through reconcile or escalation. It is never treated as free to run again.
+- **Tested hard.** In the suite, 8 workers race over 40 intents, 320 calls in all, and each intent executes exactly once.
+
 ## What Ekam guarantees, and what it does not
 
 Exactly-once *delivery* over an unreliable network is impossible. Ekam does not claim it. It guarantees exactly-once **effect per intent**, within these bounds:
@@ -174,7 +212,7 @@ Exactly-once *delivery* over an unreliable network is impossible. Ekam does not 
 | Guaranteed | Not guaranteed |
 |---|---|
 | A committed intent is never re-executed within its TTL | That the first attempt was the right action (that is what evals and approvals are for) |
-| An ambiguous outcome is never retried until proven absent | Dedup across workers sharing one file journal (use one journal per worker, or a shared backend) |
+| An ambiguous outcome is never retried until proven absent | Dedup across machines (the SQLite journal covers workers on one host; a Postgres journal is on the roadmap) |
 | A crash mid-call is detected on restart | Effects caused outside Ekam, by other clients of the same API |
 | Parallel duplicates execute once | Reconcile correctness: your lookup tool must be truthful |
 
@@ -190,10 +228,14 @@ Exactly-once *delivery* over an unreliable network is impossible. Ekam does not 
 ## CLI
 
 ```
-ekam proxy [--config ekam.config.json] [--journal path] -- <mcp server command...>
-ekam ledger [--state pending|committed|failed|unknown]
+ekam proxy  [--config file] [--journal path] [--log file] -- <mcp server command...>
+ekam audit  [--config file] [--json] -- <mcp server command...>
+ekam ledger [--journal path] [--state pending|committed|failed|unknown] [--json]
+ekam stats  [--journal path] [--json]
 ekam resolve <intent-prefix> --committed | --failed
 ```
+
+A journal path ending in `.db`, `.sqlite` or `.sqlite3` is the shared SQLite journal; anything else is the single-writer file log. `--log` (or `EKAM_LOG`) appends every decision the engine makes (execute, commit, replay, unknown, reconcile, block, wait) as JSON lines, ready for your log pipeline.
 
 `ekam ledger --state unknown` is your on-call view: every action whose outcome a human should confirm.
 
@@ -225,7 +267,7 @@ Scope per run from the client with `_meta: { "ekam/scope": "<run-id>" }`, or set
 ## Design
 
 - Zero runtime dependencies. The MCP wire protocol is handled directly, so the proxy works with any server and any transport-compatible client.
-- The engine depends on a four-method `Journal` interface. File (WAL) and memory journals ship today; a Postgres or Redis journal for multi-worker fleets is a single class.
+- The engine depends on a small `Journal` interface: `get`, `put`, `all`, `close`, and an optional atomic `claim` for shared journals. Memory, file (WAL) and SQLite journals ship today; a Postgres or Redis journal is a single class.
 - Conservative by default: an unmatched tool is a write, an unclassified error is ambiguous. Every default errs toward "do not do it twice".
 
 Full write-up, including the failure-mode analysis and design decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -235,7 +277,10 @@ Full write-up, including the failure-mode analysis and design decisions: [docs/A
 - [x] Engine: intent keys, WAL, single-flight, replay, unknown state, late commit
 - [x] MCP stdio proxy with `tools/list` annotation
 - [x] Chaos benchmark and end-to-end demo
-- [ ] Postgres and Redis journals with lease-based ownership for worker fleets
+- [x] `ekam audit`: retry-safety report and starter config for any MCP server
+- [x] Shared SQLite journal with atomic claims and leases for worker fleets
+- [x] `ekam stats`, `ekam ledger --json`, JSON-lines decision log
+- [ ] Postgres and Redis journals for fleets across machines
 - [ ] Streamable HTTP transport
 - [ ] Built-in reconcilers for Stripe, Razorpay, GitHub, Gmail, Slack
 - [ ] Human-in-the-loop resolution (approve or reject `unknown` intents from Slack)
@@ -245,7 +290,7 @@ Full write-up, including the failure-mode analysis and design decisions: [docs/A
 
 ```bash
 npm install
-npm test        # 22 tests: engine, journal crash recovery, end-to-end proxy
+npm test        # 29 tests: engine, crash recovery, multi-worker SQLite, audit, end-to-end proxy
 npm run demo    # the before/after above
 npm run bench   # the table above
 ```
