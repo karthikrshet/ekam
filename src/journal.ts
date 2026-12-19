@@ -12,6 +12,12 @@ export interface Journal {
   put(record: IntentRecord): void;
   all(): IntentRecord[];
   close(): void;
+  /**
+   * Optional, for journals shared by several processes: atomically write
+   * `record` (state "pending") unless another owner holds a live lease on
+   * the key. Journals without it are single-writer.
+   */
+  claim?(record: IntentRecord): { ok: true } | { ok: false; holder: IntentRecord };
 }
 
 export class MemoryJournal implements Journal {

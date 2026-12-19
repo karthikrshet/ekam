@@ -28,6 +28,8 @@ export interface IntentRecord {
   updatedAt: number;
   /** Process that owns an in-flight attempt; used to detect crashed owners */
   owner?: string;
+  /** Until when the owner's claim on an in-flight attempt holds (epoch ms) */
+  leaseUntil?: number;
 }
 
 export interface ToolCall {
