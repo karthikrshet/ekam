@@ -91,7 +91,9 @@ export function formatReport(r: AuditReport): string {
   lines.push("");
   lines.push(
     r.atRisk === 0
-      ? `All ${r.writes} write tool${r.writes === 1 ? "" : "s"} are protected against duplicate side effects.`
+      ? r.writes === 0
+        ? "No write tools: nothing here can take effect twice."
+        : `${r.writes === 1 ? "The 1 write tool is" : `All ${r.writes} write tools are`} protected against duplicate side effects.`
       : `${r.atRisk} of ${r.writes} write tool${r.writes === 1 ? "" : "s"} can take effect twice when an agent retries.`
   );
   const sugg = r.findings.filter((f) => f.suggestion).map((f) => f.suggestion);
