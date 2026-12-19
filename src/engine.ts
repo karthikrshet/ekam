@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { canonicalize, sha256 } from "./canonical.js";
 import type { Journal } from "./journal.js";
@@ -39,7 +40,8 @@ export type EkamEvent =
   | { type: "unknown"; key: string; tool: string; error: string }
   | { type: "reconcile"; key: string; tool: string; found: boolean }
   | { type: "block"; key: string; tool: string }
-  | { type: "fail"; key: string; tool: string; error: string };
+  | { type: "fail"; key: string; tool: string; error: string }
+  | { type: "wait"; key: string; tool: string; holder: string };
 
 export interface EkamStats {
   executed: number;
@@ -48,6 +50,8 @@ export interface EkamStats {
   blocked: number;
   failed: number;
   lateCommits: number;
+  /** Times this engine waited on another worker that held the same intent */
+  waits: number;
 }
 
 /**
@@ -66,11 +70,12 @@ export interface EkamStats {
 export class Ekam {
   readonly journal: Journal;
   readonly policies: PolicySet;
-  readonly stats: EkamStats = { executed: 0, replayed: 0, reconciled: 0, blocked: 0, failed: 0, lateCommits: 0 };
+  readonly stats: EkamStats = { executed: 0, replayed: 0, reconciled: 0, blocked: 0, failed: 0, lateCommits: 0, waits: 0 };
   private readonly inflight = new Map<string, Promise<Outcome>>();
   /** Attempts that missed their deadline but may still complete. */
   private readonly stragglers = new Map<string, Promise<void>>();
-  private readonly owner = `${hostname()}:${process.pid}`;
+  /** Unique per engine, so two workers in one process are still two owners. */
+  readonly owner = `${hostname()}:${process.pid}:${randomBytes(3).toString("hex")}`;
   private readonly onEvent: (e: EkamEvent) => void;
 
   constructor(opts: EkamOptions = {}) {
@@ -120,11 +125,17 @@ export class Ekam {
     key: string,
     identity: Record<string, unknown>,
     invoke: Invoke,
-    reconcile?: Reconcile
+    reconcile?: Reconcile,
+    depth = 0
   ): Promise<Outcome> {
     const now = Date.now();
     const prior = this.journal.get(key);
     const expired = prior && now - prior.updatedAt > policy.ttlSeconds * 1000;
+
+    // Another worker sharing this journal is executing the same intent right now.
+    if (prior && !expired && prior.state === "pending" && prior.owner && prior.owner !== this.owner) {
+      return this.waitForOther(call, policy, key, identity, invoke, reconcile, depth, prior);
+    }
 
     if (prior && !expired) {
       if (prior.state === "committed") {
@@ -170,7 +181,33 @@ export class Ekam {
       }
     }
 
-    return this.execute(call, policy, key, identity, invoke, prior && !expired ? prior : undefined);
+    return this.execute(call, policy, key, identity, invoke, prior && !expired ? prior : undefined, reconcile, depth);
+  }
+
+  /**
+   * Cross-process single-flight. Wait, bounded by the holder's lease, for the
+   * other worker's outcome, then decide again from what it recorded.
+   */
+  private async waitForOther(
+    call: ToolCall,
+    policy: ResolvedPolicy,
+    key: string,
+    identity: Record<string, unknown>,
+    invoke: Invoke,
+    reconcile: Reconcile | undefined,
+    depth: number,
+    holder: IntentRecord
+  ): Promise<Outcome> {
+    this.stats.waits++;
+    this.onEvent({ type: "wait", key, tool: call.tool, holder: holder.owner ?? "?" });
+    const deadline = Math.max(Date.now() + 50, holder.leaseUntil ?? Date.now() + policy.timeoutMs + policy.graceMs) + 50;
+    while (Date.now() < deadline) {
+      const cur = this.journal.get(key);
+      if (!cur || cur.state !== "pending") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    if (depth >= 3) return this.block(call, key, holder, "another worker still holds this intent");
+    return this.decide(call, policy, key, identity, invoke, reconcile, depth + 1);
   }
 
   private async execute(
@@ -179,7 +216,9 @@ export class Ekam {
     key: string,
     identity: Record<string, unknown>,
     invoke: Invoke,
-    prior?: IntentRecord
+    prior?: IntentRecord,
+    reconcile?: Reconcile,
+    depth = 0
   ): Promise<Outcome> {
     const now = Date.now();
     const record: IntentRecord = {
@@ -192,9 +231,16 @@ export class Ekam {
       createdAt: prior?.createdAt ?? now,
       updatedAt: now,
       owner: this.owner,
+      leaseUntil: now + policy.timeoutMs + policy.graceMs,
     };
     // Write-ahead: durable BEFORE the side effect leaves the process.
-    this.journal.put(record);
+    // A shared journal claims atomically, so only one worker can win the race.
+    if (this.journal.claim) {
+      const claimed = this.journal.claim(record);
+      if (!claimed.ok) return this.waitForOther(call, policy, key, identity, invoke, reconcile, depth, claimed.holder);
+    } else {
+      this.journal.put(record);
+    }
     this.stats.executed++;
     this.onEvent({ type: "execute", key, tool: call.tool, attempt: record.attempts });
 
