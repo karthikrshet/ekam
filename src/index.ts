@@ -1,5 +1,7 @@
 export { Ekam, type EkamOptions, type EkamEvent, type EkamStats, type Invoke, type Reconcile } from "./engine.js";
 export { FileJournal, MemoryJournal, type Journal } from "./journal.js";
+export { SqliteJournal } from "./sqlite-journal.js";
+export { auditTools, formatReport, type AuditReport, type ToolFinding, type Verdict } from "./audit.js";
 export { PolicySet, deriveIdentity, type ToolPolicy, type ReconcileSpec } from "./policy.js";
 export { McpProxy, runProxy, type ProxyOptions } from "./mcp/proxy.js";
 export {
