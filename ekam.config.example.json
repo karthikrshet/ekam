@@ -1,0 +1,15 @@
+{
+  "journal": ".ekam/journal.jsonl",
+  "policies": [
+    {
+      "match": "charge_card",
+      "key": ["order_id", "amount", "currency"],
+      "inject": { "field": "idempotency_key" },
+      "reconcile": { "tool": "find_charge", "args": { "marker": "{{key}}" }, "found": "^FOUND" }
+    },
+    { "match": "send_email", "key": ["to", "subject"], "ttlSeconds": 3600 },
+    { "match": "refund_*", "key": ["order_id"], "scope": "global" },
+    { "match": "get_*", "effect": "read" },
+    { "match": "list_*", "effect": "read" }
+  ]
+}
