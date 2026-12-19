@@ -1,6 +1,6 @@
 {
   "name": "ekam",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Exactly-once side effects for AI agents. A drop-in MCP proxy and library that stops retries from double-charging, double-emailing and double-booking.",
   "type": "module",
   "main": "dist/src/index.js",
@@ -13,7 +13,7 @@
     "bench": "npm run build && node dist/bench/chaos.js",
     "demo": "npm run build && node dist/examples/demo.js"
   },
-  "keywords": ["mcp", "ai-agents", "idempotency", "exactly-once", "reliability", "llm", "tool-calling", "write-ahead-log"],
+  "keywords": ["mcp", "ai-agents", "idempotency", "exactly-once", "reliability", "llm", "tool-calling", "write-ahead-log", "sqlite", "audit"],
   "author": "Karthik Rajesh Shet",
   "license": "MIT",
   "engines": { "node": ">=20" },

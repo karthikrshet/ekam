@@ -19,5 +19,5 @@ npm test
 ## Good first issues
 
 - A reconciler preset for a public API (Stripe, Razorpay, GitHub, Slack)
-- A Postgres `Journal` using `INSERT ... ON CONFLICT` and a lease column
+- A Postgres `Journal` with `claim` using `INSERT ... ON CONFLICT` and a lease column (see `src/sqlite-journal.ts`)
 - `ekam ledger --json` for piping into other tools
