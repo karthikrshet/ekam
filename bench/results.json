@@ -1,0 +1,46 @@
+{
+  "intents": 2000,
+  "seed": 42,
+  "rows": [
+    {
+      "strategy": "naive retry",
+      "intents": 2000,
+      "completed": 1970,
+      "escalated": 0,
+      "duplicateCharges": 628,
+      "ordersDoubleCharged": 493,
+      "overchargedInr": 1608985,
+      "missedCharges": 0
+    },
+    {
+      "strategy": "args-hash cache",
+      "intents": 2000,
+      "completed": 1966,
+      "escalated": 0,
+      "duplicateCharges": 403,
+      "ordersDoubleCharged": 340,
+      "overchargedInr": 1056347,
+      "missedCharges": 0
+    },
+    {
+      "strategy": "ekam (block)",
+      "intents": 2000,
+      "completed": 1522,
+      "escalated": 459,
+      "duplicateCharges": 0,
+      "ordersDoubleCharged": 0,
+      "overchargedInr": 0,
+      "missedCharges": 0
+    },
+    {
+      "strategy": "ekam (verify)",
+      "intents": 2000,
+      "completed": 1979,
+      "escalated": 0,
+      "duplicateCharges": 0,
+      "ordersDoubleCharged": 0,
+      "overchargedInr": 0,
+      "missedCharges": 0
+    }
+  ]
+}
