@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { auditTools, formatReport } from "./audit.js";
 import { Ekam, type EkamEvent } from "./engine.js";
 import { FileJournal, type Journal } from "./journal.js";
-import { StdioClient } from "./mcp/client.js";
-import { runProxy } from "./mcp/proxy.js";
+import { McpClient } from "./mcp/client.js";
+import { runProxyTo } from "./mcp/proxy.js";
+import { HttpUpstream, StdioUpstream, type Upstream } from "./mcp/upstream.js";
 import type { ToolPolicy } from "./policy.js";
 import { isSqlitePath, SqliteJournal } from "./sqlite-journal.js";
 import type { IntentRecord } from "./types.js";
@@ -19,11 +20,17 @@ interface Config {
 const HELP = `ekam - exactly-once side effects for AI agents
 
 Usage
-  ekam proxy  [--config file] [--journal path] [--log file] -- <mcp server command...>
-  ekam audit  [--config file] [--json] -- <mcp server command...>
+  ekam proxy  [--config file] [--journal path] [--log file] <server>
+  ekam audit  [--config file] [--json] <server>
+  ekam init   [--force] <server>
   ekam ledger [--journal path] [--state pending|committed|failed|unknown] [--json]
   ekam stats  [--journal path] [--json]
   ekam resolve <intent-prefix> --committed|--failed [--journal path]
+
+Servers
+  -- <command...>              a local MCP server over stdio
+  --url <endpoint>             a remote MCP server over Streamable HTTP
+  --header "Name: value"       an HTTP header for --url, repeatable (auth tokens)
 
 Journals
   A path ending in .db, .sqlite or .sqlite3 is a SQLite journal that many
@@ -31,6 +38,8 @@ Journals
 
 Examples
   ekam audit -- npx -y @modelcontextprotocol/server-github
+  ekam init -- node ./payments-server.js
+  ekam proxy --url https://mcp.example.com/mcp --header "Authorization: Bearer $TOKEN"
   ekam proxy --journal .ekam/ekam.db -- node ./payments-server.js
   ekam ledger --state unknown
   ekam resolve 3f9a1c0e2b7d --committed
@@ -63,11 +72,28 @@ function eventLogger(argv: string[]): ((e: EkamEvent) => void) | undefined {
   return (e) => appendFileSync(file, JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
 }
 
-function upstream(argv: string[]): [string, string[]] {
+function flags(argv: string[], name: string): string[] {
+  const out: string[] = [];
+  argv.forEach((a, i) => a === name && argv[i + 1] !== undefined && out.push(argv[i + 1]));
+  return out;
+}
+
+/** The server to talk to: --url for a remote one, else the command after --. */
+function upstreamFrom(argv: string[], own: string[]): Upstream {
+  const url = flag(own, "--url");
+  if (url) {
+    const headers: Record<string, string> = {};
+    for (const h of flags(own, "--header")) {
+      const i = h.indexOf(":");
+      if (i <= 0) throw new Error(`bad --header "${h}", expected "Name: value"`);
+      headers[h.slice(0, i).trim()] = h.slice(i + 1).trim();
+    }
+    return new HttpUpstream(url, headers);
+  }
   const sep = argv.indexOf("--");
-  if (sep < 0 || sep === argv.length - 1) throw new Error("needs an MCP server command after --");
+  if (sep < 0 || sep === argv.length - 1) throw new Error("needs a server: --url <endpoint>, or -- <command...>");
   const [command, ...rest] = argv.slice(sep + 1);
-  return [command, rest];
+  return new StdioUpstream(command, rest);
 }
 
 function stats(rows: IntentRecord[]) {
@@ -100,7 +126,7 @@ async function main() {
   const cfg = loadConfig(own);
 
   if (cmd === "proxy") {
-    const [command, rest] = upstream(argv);
+    const up = upstreamFrom(argv, own);
     const journal = openJournal(own, cfg);
     if (journal instanceof FileJournal) {
       for (const r of journal.recovered) {
@@ -108,20 +134,36 @@ async function main() {
       }
     }
     const engine = new Ekam({ journal, policies: cfg.policies, defaultEffect: cfg.defaultEffect, onEvent: eventLogger(own) });
-    const code = await runProxy(engine, command, rest);
+    const code = await runProxyTo(engine, up);
     journal.close();
     process.exit(code);
   }
 
-  if (cmd === "audit") {
-    const [command, rest] = upstream(argv);
-    const client = new StdioClient(command, rest);
+  if (cmd === "audit" || cmd === "init") {
+    const client = new McpClient(upstreamFrom(argv, own));
     try {
       await client.initialize();
       const tools = await client.listTools();
-      const report = auditTools([command, ...rest].join(" "), tools, cfg.policies ?? []);
-      process.stdout.write(own.includes("--json") ? JSON.stringify(report, null, 2) + "\n" : formatReport(report));
-      process.exitCode = report.atRisk > 0 ? 2 : 0;
+      const report = auditTools(client.describe(), tools, cfg.policies ?? []);
+      if (cmd === "audit") {
+        process.stdout.write(own.includes("--json") ? JSON.stringify(report, null, 2) + "\n" : formatReport(report));
+        process.exitCode = report.atRisk > 0 ? 2 : 0;
+        return;
+      }
+      const target = resolve(flag(own, "--config") ?? "ekam.config.json");
+      if (existsSync(target) && !own.includes("--force")) throw new Error(`${target} exists; pass --force to overwrite it`);
+      const policies = [
+        ...(cfg.policies ?? []),
+        ...report.findings.filter((f) => f.suggestion).map((f) => f.suggestion!),
+      ];
+      const config: Config = { journal: cfg.journal ?? ".ekam/journal.jsonl", policies };
+      writeFileSync(target, JSON.stringify(config, null, 2) + "\n");
+      const n = report.findings.filter((f) => f.suggestion).length;
+      process.stdout.write(
+        `wrote ${target}: ${n} new polic${n === 1 ? "y" : "ies"} for ${report.writes} write tool${report.writes === 1 ? "" : "s"}.\n` +
+          `Review each "key" (the fields that make two calls the same action), add a "reconcile" lookup where the server has one,\n` +
+          `then run: ekam audit --config ${flag(own, "--config") ?? "ekam.config.json"} ${flag(own, "--url") ? "--url " + flag(own, "--url") : "-- " + argv.slice(argv.indexOf("--") + 1).join(" ")}\n`
+      );
     } finally {
       await client.close();
     }
