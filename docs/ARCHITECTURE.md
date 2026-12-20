@@ -119,6 +119,12 @@ The MCP stdio transport is newline-delimited JSON-RPC 2.0, so the proxy is a pai
 
 Ekam issues its own request ids for upstream calls so it can retry, reconcile and observe late responses independently of the client's ids. If the upstream server exits, every in-flight call becomes ambiguous, not failed.
 
+### 9a. Remote servers
+
+Upstreams sit behind an `Upstream` interface: `StdioUpstream` spawns a local server; `HttpUpstream` speaks MCP Streamable HTTP. Each message is a POST to one endpoint. The reply is JSON, an SSE stream of messages, or 202 for a notification. `initialize` is sent first and alone, so the server's `mcp-session-id` is known before anything else; after that, requests run concurrently. The negotiated protocol version is echoed as `mcp-protocol-version`. On close the session is ended with a DELETE.
+
+The transport decides how failures are classified. A request that fails in transit (refused, reset, timed out) is reported to the proxy as lost, not as a JSON-RPC error. For Ekam's own calls that means *ambiguous*: the POST may have reached the server before the connection dropped. A JSON-RPC error that the server actually returns is still definite.
+
 ## 10. Talking to the model
 
 A tool result is a prompt. The blocked result is written for the model:
