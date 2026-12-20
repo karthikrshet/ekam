@@ -1,32 +1,41 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface } from "node:readline";
+import { HttpUpstream, StdioUpstream, type Upstream } from "./upstream.js";
 
-/** A minimal MCP stdio client: enough to list a server's tools for an audit. */
-export class StdioClient {
+/**
+ * A minimal MCP client over any upstream (a local stdio server or a remote
+ * Streamable HTTP server): enough to initialize and list tools for an audit.
+ */
+export class McpClient {
   private seq = 0;
   private readonly waiting = new Map<number, { resolve: (m: any) => void; reject: (e: Error) => void }>();
-  private readonly proc: ChildProcessWithoutNullStreams;
-  private stderr = "";
 
-  constructor(command: string, args: string[]) {
-    this.proc = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
-    createInterface({ input: this.proc.stdout }).on("line", (line) => {
-      let msg: any;
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        return;
+  constructor(private readonly upstream: Upstream) {
+    upstream.start(
+      (msg) => {
+        const w = this.waiting.get(msg.id);
+        if (!w) return;
+        this.waiting.delete(msg.id);
+        msg.error ? w.reject(new Error(`${msg.error.code}: ${msg.error.message}`)) : w.resolve(msg.result);
+      },
+      (msg, err) => {
+        const w = this.waiting.get(msg.id);
+        if (w) {
+          this.waiting.delete(msg.id);
+          w.reject(err);
+        }
       }
-      const w = this.waiting.get(msg.id);
-      if (!w) return;
-      this.waiting.delete(msg.id);
-      msg.error ? w.reject(new Error(`${msg.error.code}: ${msg.error.message}`)) : w.resolve(msg.result);
-    });
-    this.proc.stderr.on("data", (d) => (this.stderr = (this.stderr + d).slice(-2000)));
-    this.proc.on("exit", (code) => {
-      for (const [, w] of this.waiting) w.reject(new Error(`server exited (${code}). ${this.stderr.trim()}`));
+    );
+    upstream.closed.then((code) => {
+      for (const [, w] of this.waiting) w.reject(new Error(`server closed (exit ${code})`));
       this.waiting.clear();
     });
+  }
+
+  static stdio(command: string, args: string[]) {
+    return new McpClient(new StdioUpstream(command, args));
+  }
+
+  static http(url: string, headers: Record<string, string> = {}) {
+    return new McpClient(new HttpUpstream(url, headers));
   }
 
   request(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<any> {
@@ -40,13 +49,13 @@ export class StdioClient {
         resolve: (m) => (clearTimeout(timer), resolve(m)),
         reject: (e) => (clearTimeout(timer), reject(e)),
       });
-      this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      this.upstream.send({ jsonrpc: "2.0", id, method, params });
     });
   }
 
   async initialize() {
-    await this.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ekam-audit", version: "0.2.0" } });
-    this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    await this.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ekam", version: "0.3.0" } });
+    this.upstream.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   }
 
   async listTools(): Promise<any[]> {
@@ -60,12 +69,12 @@ export class StdioClient {
     return tools;
   }
 
-  close(): Promise<void> {
-    return new Promise((resolve) => {
-      if (this.proc.exitCode !== null) return resolve();
-      this.proc.on("exit", () => resolve());
-      this.proc.stdin.end();
-      setTimeout(() => this.proc.kill(), 2000).unref();
-    });
+  async close(): Promise<void> {
+    this.upstream.close();
+    await Promise.race([this.upstream.closed, new Promise((r) => setTimeout(r, 2000).unref())]);
+  }
+
+  describe() {
+    return this.upstream.describe();
   }
 }
