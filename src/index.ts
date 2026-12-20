@@ -3,7 +3,9 @@ export { FileJournal, MemoryJournal, type Journal } from "./journal.js";
 export { SqliteJournal } from "./sqlite-journal.js";
 export { auditTools, formatReport, type AuditReport, type ToolFinding, type Verdict } from "./audit.js";
 export { PolicySet, deriveIdentity, type ToolPolicy, type ReconcileSpec } from "./policy.js";
-export { McpProxy, runProxy, type ProxyOptions } from "./mcp/proxy.js";
+export { McpProxy, runProxy, runProxyTo, type ProxyOptions } from "./mcp/proxy.js";
+export { HttpUpstream, StdioUpstream, type Upstream } from "./mcp/upstream.js";
+export { McpClient } from "./mcp/client.js";
 export {
   DefiniteFailureError,
   OutcomeUnknownError,
