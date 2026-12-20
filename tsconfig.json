@@ -11,5 +11,11 @@
     "esModuleInterop": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "bench", "examples"]
+  "include": [
+    "src",
+    "test",
+    "bench",
+    "examples",
+    "scripts"
+  ]
 }
