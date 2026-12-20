@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="922" height="435" viewBox="0 0 922 435" role="img" aria-label="npm run demo">
+<rect width="922" height="435" rx="12" fill="#14202E"/>
+<rect width="922" height="36" rx="12" fill="#1B2A3B"/><rect y="24" width="922" height="12" fill="#1B2A3B"/>
+<circle cx="22" cy="18" r="6" fill="#FF6B5E"/><circle cx="42" cy="18" r="6" fill="#F2B84B"/><circle cx="62" cy="18" r="6" fill="#74D6A4"/>
+<text x="461" y="23" fill="#93A1B3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" text-anchor="middle">npm run demo</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" xml:space="preserve">
+<text x="24" y="66" fill="#8FB8FF">$ npm run demo</text>
+<text x="24" y="87" fill="#ECE6DA">Without Ekam  (agent -&gt; MCP server)</text>
+<text x="24" y="108" fill="#FF8466">  attempt 1: ERROR 502 Bad Gateway</text>
+<text x="24" y="129" fill="#ECE6DA">  attempt 2: Charged 4000.00 for ord_91 (ch_2)</text>
+<text x="24" y="150" fill="#FF8466">  customer was charged 2 times</text>
+<text x="24" y="171" fill="#93A1B3"></text>
+<text x="24" y="192" fill="#ECE6DA">With Ekam     (agent -&gt; ekam proxy -&gt; MCP server)</text>
+<text x="24" y="213" fill="#FF8466">  attempt 1: ERROR OUTCOME_UNKNOWN: charge_card (intent 65b8354df918) did not report a clear result (502</text>
+<text x="24" y="234" fill="#FF8466">    Bad Gateway). It may already have taken effect, so Ekam will not repeat it blindly. Do not call</text>
+<text x="24" y="255" fill="#FF8466">    charge_card again for this intent. Tell the user the action needs verification, or resolve it with:</text>
+<text x="24" y="276" fill="#FF8466">    ekam resolve 65b8354df918 --committed | --retry</text>
+<text x="24" y="297" fill="#74D6A4">  attempt 2: [ekam] An earlier attempt did not report back, but find_charge confirms it took effect. Not</text>
+<text x="24" y="318" fill="#74D6A4">    repeated.</text>
+<text x="24" y="339" fill="#ECE6DA">FOUND ch_1 ord_91 4000</text>
+<text x="24" y="360" fill="#74D6A4">  customer was charged 1 time</text>
+<text x="24" y="381" fill="#93A1B3"></text>
+<text x="24" y="402" fill="#93A1B3">Result: 2 charges without Ekam, 1 with Ekam. Same agent, same server, zero code changes.</text>
+</g>
+</svg>

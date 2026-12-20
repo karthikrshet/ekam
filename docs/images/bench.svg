@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="914" height="267" viewBox="0 0 914 267" role="img" aria-label="npm run bench">
+<rect width="914" height="267" rx="12" fill="#14202E"/>
+<rect width="914" height="36" rx="12" fill="#1B2A3B"/><rect y="24" width="914" height="12" fill="#1B2A3B"/>
+<circle cx="22" cy="18" r="6" fill="#FF6B5E"/><circle cx="42" cy="18" r="6" fill="#F2B84B"/><circle cx="62" cy="18" r="6" fill="#74D6A4"/>
+<text x="457" y="23" fill="#93A1B3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" text-anchor="middle">npm run bench</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" xml:space="preserve">
+<text x="24" y="66" fill="#8FB8FF">$ npm run bench</text>
+<text x="24" y="87" fill="#ECE6DA">Ekam chaos benchmark: 2,000 payment intents, seed 42, 10% fan-out, up to 4 attempts</text>
+<text x="24" y="108" fill="#93A1B3"></text>
+<text x="24" y="129" fill="#ECE6DA">strategy          completed  escalated  duplicate charges  orders hit  overcharged (INR)  false 'done' </text>
+<text x="24" y="150" fill="#93A1B3">----------------  ---------  ---------  -----------------  ----------  -----------------  -----------  </text>
+<text x="24" y="171" fill="#FF8466">naive retry       1,970      0          628                493         16,08,985          0            </text>
+<text x="24" y="192" fill="#FF8466">args-hash cache   1,966      0          403                340         10,56,347          0            </text>
+<text x="24" y="213" fill="#F2B84B">ekam (block)      1,522      459        0                  0           0                  0            </text>
+<text x="24" y="234" fill="#74D6A4">ekam (verify)     1,979      0          0                  0           0                  0</text>
+</g>
+</svg>

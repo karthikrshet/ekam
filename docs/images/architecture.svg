@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-label="Where Ekam sits: between any MCP client and any MCP server">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5A5048"/></marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#3C2814" flood-opacity=".14"/></filter>
+  </defs>
+  <rect width="1200" height="430" rx="18" fill="#F6F1E7"/>
+  <g font-family="Georgia, 'Times New Roman', serif" fill="#1B1B1B">
+    <g filter="url(#sh)">
+      <rect x="40" y="70" width="250" height="150" rx="14" fill="#FFFDF8"/>
+      <rect x="400" y="40" width="400" height="210" rx="14" fill="#1F4E8C"/>
+      <rect x="910" y="70" width="250" height="150" rx="14" fill="#FFFDF8"/>
+    </g>
+    <text x="165" y="118" text-anchor="middle" font-size="24" font-weight="700">AI agent</text>
+    <text x="165" y="150" text-anchor="middle" font-size="16" fill="#5A5048">Claude, Cursor, your loop:</text>
+    <text x="165" y="172" text-anchor="middle" font-size="16" fill="#5A5048">any MCP client</text>
+    <text x="165" y="200" text-anchor="middle" font-size="14" fill="#8C7A62" font-family="ui-monospace, Menlo, monospace">retries on errors</text>
+
+    <text x="600" y="84" text-anchor="middle" font-size="28" font-weight="700" fill="#FFFDF8">ekam proxy</text>
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#FFF4DA">
+      <text x="430" y="122">1  intent key from meaning</text>
+      <text x="430" y="148">2  journal it before the call</text>
+      <text x="430" y="174">3  one in flight per intent</text>
+      <text x="430" y="200">4  replay what already happened</text>
+      <text x="430" y="226">5  unknown? check, never guess</text>
+    </g>
+
+    <text x="1035" y="118" text-anchor="middle" font-size="24" font-weight="700">MCP server</text>
+    <text x="1035" y="150" text-anchor="middle" font-size="16" fill="#5A5048">stdio or Streamable HTTP</text>
+    <text x="1035" y="172" text-anchor="middle" font-size="16" fill="#5A5048">unchanged</text>
+    <text x="1035" y="200" text-anchor="middle" font-size="14" fill="#8C7A62" font-family="ui-monospace, Menlo, monospace">charges, emails, tickets</text>
+
+    <path d="M292 132H394" stroke="#5A5048" stroke-width="2.5" marker-end="url(#ar)"/>
+    <path d="M394 168H296" stroke="#5A5048" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ar)"/>
+    <path d="M802 132H904" stroke="#5A5048" stroke-width="2.5" marker-end="url(#ar)"/>
+    <path d="M904 168H806" stroke="#5A5048" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ar)"/>
+    <text x="343" y="122" text-anchor="middle" font-size="13" fill="#5A5048" font-family="ui-monospace, Menlo, monospace">tools/call</text>
+    <text x="853" y="122" text-anchor="middle" font-size="13" fill="#5A5048" font-family="ui-monospace, Menlo, monospace">once</text>
+
+    <path d="M600 252V300" stroke="#5A5048" stroke-width="2.5" marker-end="url(#ar)"/>
+    <g filter="url(#sh)">
+      <path d="M470 318c0-14 58-24 130-24s130 10 130 24v66c0 14-58 24-130 24s-130-10-130-24z" fill="#FFFDF8"/>
+    </g>
+    <ellipse cx="600" cy="318" rx="130" ry="24" fill="none" stroke="#E6D9C2" stroke-width="2"/>
+    <text x="600" y="358" text-anchor="middle" font-size="19" font-weight="700">journal</text>
+    <text x="600" y="384" text-anchor="middle" font-size="14" fill="#5A5048" font-family="ui-monospace, Menlo, monospace">file WAL, or SQLite for fleets</text>
+  </g>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="586" height="204" viewBox="0 0 586 204" role="img" aria-label="ekam stats">
+<rect width="586" height="204" rx="12" fill="#14202E"/>
+<rect width="586" height="36" rx="12" fill="#1B2A3B"/><rect y="24" width="586" height="12" fill="#1B2A3B"/>
+<circle cx="22" cy="18" r="6" fill="#FF6B5E"/><circle cx="42" cy="18" r="6" fill="#F2B84B"/><circle cx="62" cy="18" r="6" fill="#74D6A4"/>
+<text x="293" y="23" fill="#93A1B3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" text-anchor="middle">ekam stats</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" xml:space="preserve">
+<text x="24" y="66" fill="#8FB8FF">$ ekam stats --journal .ekam/ekam.db</text>
+<text x="24" y="87" fill="#ECE6DA">intents      3</text>
+<text x="24" y="108" fill="#ECE6DA">states       committed 3</text>
+<text x="24" y="129" fill="#74D6A4">resolved by  reconciled 3</text>
+<text x="24" y="150" fill="#ECE6DA">retried      0</text>
+<text x="24" y="171" fill="#ECE6DA">tools        charge_card 3</text>
+</g>
+</svg>

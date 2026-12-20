@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="540" viewBox="0 0 880 540" role="img" aria-label="ekam audit">
+<rect width="880" height="540" rx="12" fill="#14202E"/>
+<rect width="880" height="36" rx="12" fill="#1B2A3B"/><rect y="24" width="880" height="12" fill="#1B2A3B"/>
+<circle cx="22" cy="18" r="6" fill="#FF6B5E"/><circle cx="42" cy="18" r="6" fill="#F2B84B"/><circle cx="62" cy="18" r="6" fill="#74D6A4"/>
+<text x="440" y="23" fill="#93A1B3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" text-anchor="middle">ekam audit</text>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" xml:space="preserve">
+<text x="24" y="66" fill="#8FB8FF">$ ekam audit -- node payments-server.js</text>
+<text x="24" y="87" fill="#93A1B3"></text>
+<text x="24" y="108" fill="#FF8466">  AT RISK    charge_card    no Ekam policy: a timed-out call that the agent retries can take effect</text>
+<text x="24" y="129" fill="#FF8466">    twice</text>
+<text x="24" y="150" fill="#93A1B3">  read-only  find_charge    declares readOnlyHint</text>
+<text x="24" y="171" fill="#93A1B3">  read-only  count_charges  declares readOnlyHint</text>
+<text x="24" y="192" fill="#93A1B3"></text>
+<text x="24" y="213" fill="#FF8466">1 of 1 write tool can take effect twice when an agent retries.</text>
+<text x="24" y="234" fill="#93A1B3"></text>
+<text x="24" y="255" fill="#ECE6DA">Starter policies (review the key fields, then add a reconcile lookup where the server has one):</text>
+<text x="24" y="276" fill="#93A1B3"></text>
+<text x="24" y="297" fill="#ECE6DA">{</text>
+<text x="24" y="318" fill="#ECE6DA">  "policies": [</text>
+<text x="24" y="339" fill="#ECE6DA">    {</text>
+<text x="24" y="360" fill="#ECE6DA">      "match": "charge_card",</text>
+<text x="24" y="381" fill="#ECE6DA">      "key": [</text>
+<text x="24" y="402" fill="#ECE6DA">        "order_id",</text>
+<text x="24" y="423" fill="#ECE6DA">        "amount"</text>
+<text x="24" y="444" fill="#ECE6DA">      ]</text>
+<text x="24" y="465" fill="#ECE6DA">    }</text>
+<text x="24" y="486" fill="#ECE6DA">  ]</text>
+<text x="24" y="507" fill="#ECE6DA">}</text>
+</g>
+</svg>
