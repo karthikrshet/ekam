@@ -1,9 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { Ekam, errMsg } from "../engine.js";
 import { renderTemplate } from "../policy.js";
 import { DefiniteFailureError, type Outcome } from "../types.js";
+import { StdioUpstream, type Upstream } from "./upstream.js";
 
 type Json = Record<string, any>;
 
@@ -31,49 +31,70 @@ export interface ProxyOptions {
  * or the model's prompt.
  */
 export class McpProxy {
-  private child?: ChildProcessWithoutNullStreams;
+  private readonly upstream: Upstream;
   private readonly pending = new Map<string, Pending>();
   private readonly listRequests = new Set<string | number>();
   private readonly hints = new Map<string, { readOnlyHint?: boolean }>();
   private seq = 0;
   private readonly scope: string;
   private readonly log: (line: string) => void;
+  private readonly opts: ProxyOptions;
 
+  /** Pass an Upstream (stdio or HTTP), or a command and its arguments for a local stdio server. */
+  constructor(engine: Ekam, upstream: Upstream, opts?: ProxyOptions);
+  constructor(engine: Ekam, command: string, args: string[], opts?: ProxyOptions);
   constructor(
     private readonly engine: Ekam,
-    private readonly command: string,
-    private readonly args: string[],
-    private readonly opts: ProxyOptions = {}
+    upstreamOrCommand: Upstream | string,
+    argsOrOpts?: string[] | ProxyOptions,
+    maybeOpts?: ProxyOptions
   ) {
+    let opts: ProxyOptions;
+    if (typeof upstreamOrCommand === "string") {
+      this.upstream = new StdioUpstream(upstreamOrCommand, (argsOrOpts as string[]) ?? []);
+      opts = maybeOpts ?? {};
+    } else {
+      this.upstream = upstreamOrCommand;
+      opts = (argsOrOpts as ProxyOptions) ?? {};
+    }
+    this.opts = opts;
     this.scope = opts.scope ?? process.env.EKAM_SCOPE ?? "default";
     this.log = opts.log ?? ((l) => process.stderr.write(`[ekam] ${l}\n`));
   }
 
   start(clientIn: Readable = process.stdin, clientOut: Writable = process.stdout): Promise<number> {
-    const child = spawn(this.command, this.args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
-    this.child = child;
-    child.stderr.pipe(process.stderr);
-
     const toClient = (msg: Json) => clientOut.write(JSON.stringify(msg) + "\n");
-    const toServer = (msg: Json) => child.stdin.write(JSON.stringify(msg) + "\n");
+    const toServer = (msg: Json) => this.upstream.send(msg);
 
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const msg = parse(line);
-      if (!msg) return;
-      if (typeof msg.id === "string" && msg.id.startsWith("ekam:") && ("result" in msg || "error" in msg)) {
-        const p = this.pending.get(msg.id);
+    this.upstream.start(
+      (msg) => {
+        if (typeof msg.id === "string" && msg.id.startsWith("ekam:") && ("result" in msg || "error" in msg)) {
+          const p = this.pending.get(msg.id);
+          if (p) {
+            this.pending.delete(msg.id);
+            msg.error ? p.reject(new DefiniteFailureError(`MCP error ${msg.error.code}: ${msg.error.message}`)) : p.resolve(msg.result);
+          }
+          return;
+        }
+        if (msg.id !== undefined && this.listRequests.has(msg.id) && msg.result?.tools) {
+          this.listRequests.delete(msg.id);
+          msg.result.tools = msg.result.tools.map((t: Json) => this.annotate(t));
+        }
+        toClient(msg);
+      },
+      (msg, err) => {
+        // Lost in transit: ambiguous for Ekam's own calls, an error for the client's.
+        const p = typeof msg.id === "string" ? this.pending.get(msg.id) : undefined;
         if (p) {
           this.pending.delete(msg.id);
-          msg.error ? p.reject(new DefiniteFailureError(`MCP error ${msg.error.code}: ${msg.error.message}`)) : p.resolve(msg.result);
+          p.reject(new Error(`upstream unreachable: ${err.message}`));
+        } else if (msg.id !== undefined) {
+          toClient({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: `upstream unreachable: ${err.message}` } });
+        } else {
+          this.log(`upstream error: ${err.message}`);
         }
-        return;
       }
-      if (msg.id !== undefined && this.listRequests.has(msg.id) && msg.result?.tools) {
-        this.listRequests.delete(msg.id);
-        msg.result.tools = msg.result.tools.map((t: Json) => this.annotate(t));
-      }
-      toClient(msg);
-    });
+    );
 
     createInterface({ input: clientIn }).on("line", (line) => {
       const msg = parse(line);
@@ -89,17 +110,15 @@ export class McpProxy {
       toServer(msg);
     });
 
-    clientIn.on("end", () => child.stdin.end());
+    clientIn.on("end", () => this.upstream.close());
 
-    return new Promise((resolve) => {
-      child.on("exit", (code) => {
-        // Anything still in flight is now ambiguous, not failed.
-        for (const [id, p] of this.pending) {
-          p.reject(new Error("upstream server exited while the call was in flight"));
-          this.pending.delete(id);
-        }
-        resolve(code ?? 0);
-      });
+    return this.upstream.closed.then((code) => {
+      // Anything still in flight is now ambiguous, not failed.
+      for (const [id, p] of this.pending) {
+        p.reject(new Error("upstream closed while the call was in flight"));
+        this.pending.delete(id);
+      }
+      return code;
     });
   }
 
@@ -221,4 +240,9 @@ function parse(line: string): Json | undefined {
 
 export function runProxy(engine: Ekam, command: string, args: string[], opts?: ProxyOptions): Promise<number> {
   return new McpProxy(engine, command, args, opts).start();
+}
+
+/** Proxy to any upstream, such as an HttpUpstream for a remote server. */
+export function runProxyTo(engine: Ekam, upstream: Upstream, opts?: ProxyOptions): Promise<number> {
+  return new McpProxy(engine, upstream, opts).start();
 }
